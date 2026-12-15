@@ -1,0 +1,30 @@
+// Visual preview of the actual custom Liquid sections. Shopify commerce needs a store.
+import {Liquid} from 'liquidjs';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+const root=path.resolve('dawn');
+const liquid=new Liquid({root:[root+'/snippets'],extname:'.liquid'});
+liquid.registerFilter('asset_url',v=>'/assets/'+v);
+liquid.registerFilter('stylesheet_tag',v=>`<link rel="stylesheet" href="${v}">`);
+const settings=JSON.parse(await fs.readFile(root+'/config/settings_data.json')).current;
+const routes={root_url:'/',all_products_collection_url:'/collections/all',collections_url:'/collections',search_url:'/search'};
+const previewCSS=`:root{--font-body-family:Arial,sans-serif;--font-body-style:normal;--font-body-weight:400;--font-body-weight-bold:700;--font-heading-family:Arial,sans-serif;--font-heading-style:normal;--font-heading-weight:800;--font-body-scale:1;--font-heading-scale:1;--color-background:255,255,255;--color-foreground:1,1,1;--color-button:38,171,224;--color-button-text:1,1,1;--color-link:1,1,1;--color-secondary-button:255,255,255;--color-secondary-button-text:1,1,1;--page-width:144rem;--buttons-radius:3px;--buttons-border-width:0px;--buttons-border-opacity:1;--buttons-shadow-opacity:0;--buttons-shadow-horizontal-offset:0px;--buttons-shadow-vertical-offset:0px;--buttons-shadow-blur-radius:0px;--buttons-radius-outset:3px;--buttons-border-offset:0px}html{font-size:62.5%}body{margin:0;font-family:Arial,sans-serif;font-size:1.5rem;line-height:1.6}*{box-sizing:border-box}.preview-header{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid #e1e7eb}.preview-header .page-width{display:flex;align-items:center;justify-content:space-between;padding-top:1rem;padding-bottom:1rem;gap:2rem}.preview-actions{display:flex;gap:1rem}.preview-actions a{color:#010101;text-decoration:none}.preview-notice{padding:.6rem;text-align:center;font-size:1.1rem;background:#010101;color:white}.preview-footer{background:#f4f7f9;border-top:5px solid #26abe0;padding:5rem 0}.preview-footer .page-width{display:flex;justify-content:space-between;gap:4rem}.preview-footer a{color:#010101}.preview-footer img{width:140px;height:100px;object-fit:contain}@media(max-width:989px){.preview-header .cosmic-fallback-mobile{position:relative}.preview-header .cosmic-fallback-mobile nav{width:250px;left:-30px}.preview-footer .page-width{flex-direction:column}}`;
+async function renderSection(data,id){
+ let source=await fs.readFile(root+'/sections/'+data.type+'.liquid','utf8');
+ const schema=JSON.parse(source.match(/{% schema %}([\s\S]*?){% endschema %}/)[1]);
+ const defaults=Object.fromEntries((schema.settings||[]).filter(s=>s.default!==undefined).map(s=>[s.id,s.default]));
+ const section={id,settings:{...defaults,...data.settings},blocks:(data.block_order||[]).map(key=>({id:key,...data.blocks[key]}))};
+ if(data.type==='cosmic-products') section.settings.collection=null;
+ source=source.replace(/{% schema %}[\s\S]*?{% endschema %}/,'');
+ // Native contact forms are represented locally; only Shopify submits them.
+ source=source.replace(/{% form [\s\S]*?%}/g,'<form class="cosmic-form" onsubmit="event.preventDefault();alert(\'Visual preview only. Test form submission on Shopify.\')">').replace(/{% endform %}/g,'</form>');
+ return liquid.parseAndRender(source,{section,settings,routes});
+}
+async function page(template='index'){
+ const t=JSON.parse(await fs.readFile(root+'/templates/'+template+'.json'));
+ const body=(await Promise.all(t.order.map(id=>renderSection(t.sections[id],id)))).join('\n');
+ const nav=await liquid.renderFile('cosmic-navigation',{routes});
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cosmic Computers — Theme preview</title><link rel="stylesheet" href="/assets/base.css"><style>${previewCSS}</style><link rel="stylesheet" href="/assets/cosmic.css"><script src="/assets/cosmic.js" defer></script></head><body><div class="cosmic-page-progress"></div><div class="preview-notice">COSMIC COMPUTERS / NATIONWIDE SHIPPING</div><header class="preview-header"><div class="page-width"><a href="/"><img class="cosmic-logo" src="/assets/cosmic-logo.webp" width="110" height="79" alt="Cosmic Computers"></a>${nav}<div class="preview-actions"><a href="/pages/contact">Contact ↗</a></div></div></header><main>${body}</main><footer class="preview-footer"><div class="page-width"><div><img src="/assets/cosmic-logo.webp" alt="Cosmic Computers"><p>Hardware for your next level.</p></div><div><b>EXPLORE</b><p><a href="/">Home</a></p><p><a href="/pages/about">About Cosmic</a></p><p><a href="/pages/pc-builder">Plan your build</a></p></div><div><b>LET’S TALK TECH</b><p>+92 321 9247725</p><p>cosmic.computers1@outlook.com</p><a href="/pages/contact">Get in touch ↗</a></div></div></footer><a class="cosmic-chat" href="https://wa.me/923219247725"><span>◉</span> Chat with Cosmic</a></body></html>`;
+}
+http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');if(url.pathname.startsWith('/assets/')){const filename=path.resolve(root,'.'+url.pathname);if(!filename.startsWith(root+path.sep+'assets'+path.sep))throw Error('Invalid path');const ext=path.extname(filename);res.setHeader('Content-Type',({'.css':'text/css','.js':'text/javascript','.webp':'image/webp','.svg':'image/svg+xml'})[ext]||'application/octet-stream');res.end(await fs.readFile(filename));return;}let template={'/':'index','/pages/about':'page.about','/pages/contact':'page.contact','/pages/pc-builder':'page.pc-builder'}[url.pathname];if(!template){res.writeHead(200,{'Content-Type':'text/html'});res.end('<h1>Shopify catalogue route</h1><p>Products, collections, search and checkout are served by Shopify. Upload the theme to test this route.</p><a href="/">Back to theme preview</a>');return;}res.setHeader('Content-Type','text/html; charset=utf-8');res.end(await page(template));}catch(error){console.error(error);res.writeHead(500);res.end('Preview error');}}).listen(9293,'127.0.0.1',()=>console.log('Local: http://127.0.0.1:9293'));
